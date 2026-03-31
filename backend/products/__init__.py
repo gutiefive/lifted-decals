@@ -5,12 +5,18 @@ Import and register all product types here. The API uses this
 registry to look up products by name and serve their config schemas.
 """
 
+from products.helmet_decal import HelmetDecalProduct
+from products.bat_knob import BatKnobProduct
 from products.keychain import KeychainProduct
 from products.logo_plate import LogoPlateProduct
+from products.dugout_organizer import DugoutOrganizerProduct
 
 PRODUCTS = {
-    "logo_plate": LogoPlateProduct,
+    "helmet_decal": HelmetDecalProduct,
+    "bat_knob": BatKnobProduct,
     "keychain": KeychainProduct,
+    "logo_plate": LogoPlateProduct,
+    "dugout_organizer": DugoutOrganizerProduct,
 }
 
 

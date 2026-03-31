@@ -71,7 +71,7 @@ _FONT_OPTIONS = [
 
 class KeychainProduct(BaseProduct):
     name = "keychain"
-    display_name = "Keychain"
+    display_name = "Keychains / Bag Tags"
 
     # ------------------------------------------------------------------
     # Config schema

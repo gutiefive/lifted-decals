@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Layers, Square, Circle, Hexagon, Shield, Tag,
@@ -93,15 +93,19 @@ function Section({ label, children, visible = true }) {
   );
 }
 
+const DISPLAY_NAMES = {
+  logo_plate: "Logo Plate",
+  helmet_decal: "Helmet Decal",
+  bat_knob: "Bat Knob Decal",
+  dugout_organizer: "Dugout Organizer",
+  keychain: "Keychains / Bag Tags",
+};
+
 function GenericProductConfig({ productKey, schema, values, set, onGenerate }) {
-  const displayName = productKey === "logo_plate" ? "Logo Plate" : productKey.replace("_", " ");
+  const displayName = DISPLAY_NAMES[productKey] || productKey.replace(/_/g, " ");
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      className="glass rounded-2xl p-6 space-y-5"
-    >
+    <div className="glass rounded-2xl p-6 space-y-5">
       <div className="flex items-center gap-2 mb-1">
         <Layers className="text-bambu" size={16} />
         <h3 className="text-sm font-bold text-white/80 uppercase tracking-wider">
@@ -133,21 +137,27 @@ function GenericProductConfig({ productKey, schema, values, set, onGenerate }) {
       >
         Generate {displayName}
       </motion.button>
-    </motion.div>
+    </div>
   );
 }
 
-export default function ProductConfig({ productKey, config: schema, onGenerate }) {
-  const [values, setValues] = useState({});
+function buildDefaults(schema) {
+  if (!schema?.fields) return {};
+  const defaults = {};
+  schema.fields.forEach((f) => {
+    defaults[f.key] = f.default ?? f.options?.[0]?.value ?? "";
+  });
+  return defaults;
+}
 
-  useEffect(() => {
-    if (!schema?.fields) return;
-    const defaults = {};
-    schema.fields.forEach((f) => {
-      defaults[f.key] = f.default ?? f.options?.[0]?.value ?? "";
-    });
-    setValues(defaults);
-  }, [schema]);
+export default function ProductConfig({ productKey, config: schema, onGenerate }) {
+  const [values, setValues] = useState(() => buildDefaults(schema));
+  const [initKey, setInitKey] = useState(productKey);
+
+  if (productKey !== initKey) {
+    setInitKey(productKey);
+    setValues(buildDefaults(schema));
+  }
 
   const set = (key, val) => setValues((prev) => ({ ...prev, [key]: val }));
 
@@ -178,11 +188,7 @@ export default function ProductConfig({ productKey, config: schema, onGenerate }
   const field = (key) => schema.fields.find((f) => f.key === key);
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      className="glass rounded-2xl p-6 space-y-5"
-    >
+    <div className="glass rounded-2xl p-6 space-y-5">
       <div className="flex items-center gap-2 mb-1">
         <Layers className="text-bambu" size={16} />
         <h3 className="text-sm font-bold text-white/80 uppercase tracking-wider">
@@ -478,8 +484,8 @@ export default function ProductConfig({ productKey, config: schema, onGenerate }
         className="w-full mt-4 py-3 rounded-xl bg-bambu text-carbon-900 font-bold text-sm
                    shadow-glow hover:shadow-glow transition-all duration-200"
       >
-        Generate {productKey === "logo_plate" ? "Logo Plate" : "Keychain"}
+        Generate Keychain
       </motion.button>
-    </motion.div>
+    </div>
   );
 }

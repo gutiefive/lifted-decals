@@ -159,7 +159,7 @@ export default function App() {
               <span className="text-bambu text-glow">Print in 3D.</span>
             </h2>
             <p className="text-white/35 mt-3 text-sm max-w-md mx-auto leading-relaxed">
-              Drop a PNG or JPG. Choose a Logo Plate or Keychain.
+              Drop a PNG or JPG. Choose from helmet decals, bat knobs, keychains, and more.
               Get a 3D-printable STL and multi-color 3MF for Bambu Lab.
             </p>
           </motion.div>
@@ -228,13 +228,21 @@ export default function App() {
             )}
           </AnimatePresence>
 
-          <AnimatePresence>
+          <AnimatePresence mode="wait">
             {configuring && productSchema && (
-              <ProductConfig
-                productKey={selectedProduct}
-                config={productSchema}
-                onGenerate={handleGenerate}
-              />
+              <motion.div
+                key={`config-${selectedProduct}`}
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -10 }}
+              >
+                <ProductConfig
+                  key={selectedProduct}
+                  productKey={selectedProduct}
+                  config={productSchema}
+                  onGenerate={handleGenerate}
+                />
+              </motion.div>
             )}
           </AnimatePresence>
 
