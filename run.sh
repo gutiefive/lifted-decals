@@ -13,8 +13,8 @@ fi
 source venv/bin/activate
 pip install -q -r requirements.txt
 
-echo "▸ Starting FastAPI on :8000 …"
-uvicorn main:app --host 0.0.0.0 --port 8000 --reload &
+echo "▸ Starting FastAPI on :8001 …"
+uvicorn main:app --host 0.0.0.0 --port 8001 --reload &
 BACKEND_PID=$!
 
 echo "▸ Setting up React frontend …"
@@ -40,7 +40,7 @@ echo ""
 echo "  ╔══════════════════════════════════════╗"
 echo "  ║     Lifted Decals is running!        ║"
 echo "  ║   Frontend → http://localhost:5173   ║"
-echo "  ║   Backend  → http://localhost:8000   ║"
+echo "  ║   Backend  → http://localhost:8001   ║"
 echo "  ╚══════════════════════════════════════╝"
 echo ""
 

@@ -22,9 +22,16 @@ export default function App() {
 
   useEffect(() => {
     fetch("/api/product-config")
-      .then((r) => r.json())
-      .then((data) => setAllProducts(data))
-      .catch(() => {});
+      .then((r) => {
+        if (!r.ok) throw new Error("Failed to load products");
+        return r.json();
+      })
+      .then((data) => {
+        if (data && !data.detail && typeof data === "object") {
+          setAllProducts(data);
+        }
+      })
+      .catch((err) => console.error("product-config:", err));
   }, []);
 
   const reset = () => {

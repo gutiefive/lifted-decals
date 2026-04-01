@@ -21,8 +21,8 @@ call venv\Scripts\activate.bat
 echo [2/4] Installing Python dependencies...
 pip install -q -r requirements.txt
 
-echo [3/4] Starting FastAPI on :8000...
-start "LiftedDecals-Backend" cmd /c "venv\Scripts\activate.bat && uvicorn main:app --host 0.0.0.0 --port 8000 --reload"
+echo [3/4] Starting FastAPI on :8001...
+start "LiftedDecals-Backend" cmd /c "venv\Scripts\activate.bat && uvicorn main:app --host 0.0.0.0 --port 8001 --reload"
 
 :: ── Frontend ─────────────────────────────
 cd /d "%ROOT%frontend"
@@ -39,7 +39,7 @@ echo.
 echo   ======================================
 echo     Lifted Decals is running!
 echo     Frontend: http://localhost:5173
-echo     Backend:  http://localhost:8000
+echo     Backend:  http://localhost:8001
 echo   ======================================
 echo.
 echo   Close this window to stop both servers.
