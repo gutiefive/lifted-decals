@@ -84,7 +84,7 @@ def _quantize_colors(img_rgba: np.ndarray, max_colors: int = 12) -> np.ndarray:
             snapped.append(c.astype(float))
 
     # ── Step 4: greedy merge of near-duplicate centroids ────────────────
-    MERGE_DIST = 40.0
+    MERGE_DIST = 100.0
     merged = []
     for c in snapped:
         close = False
@@ -98,6 +98,25 @@ def _quantize_colors(img_rgba: np.ndarray, max_colors: int = 12) -> np.ndarray:
             break
 
     palette = np.array(merged, dtype=np.float32)
+
+    # ── Step 4b: absorb rare colours into nearest neighbour ───────────
+    #    Boundary-blended pixels (e.g. blue-meets-gold → olive) create
+    #    tiny colour regions that clutter the trace. Drop any palette
+    #    entry with <2% of opaque pixels and remap to nearest survivor.
+    if len(palette) > 2:
+        pal_i32_pre = palette.astype(np.int32)
+        dists_pre = np.sum(
+            (opaque_rgb[:, None, :] - pal_i32_pre[None, :, :]) ** 2, axis=2
+        )
+        nearest_pre = np.argmin(dists_pre, axis=1)
+        total_opaque = len(opaque_rgb)
+        keep = []
+        for pi in range(len(palette)):
+            count = int(np.sum(nearest_pre == pi))
+            if count / total_opaque >= 0.02:
+                keep.append(pi)
+        if len(keep) >= 2:
+            palette = palette[keep]
 
     # ── Step 5: map every opaque pixel to nearest palette entry ─────────
     # Use int32 (NOT int16) — channel differences up to 255 square to 65025
@@ -168,7 +187,8 @@ def trace_image_to_svg(
     max_colors: int = 32,
     alpha_threshold: int = 128,
     contour_level: float = 0.5,
-    simplify_tolerance: float = 1.5,
+    simplify_tolerance: float = None,
+    smooth_sigma: float = None,
 ):
     """
     Trace a transparent PNG into an SVG file.
@@ -177,33 +197,43 @@ def trace_image_to_svg(
     2. Quantize colors (histogram-peak).
     3. For each unique opaque color, build a binary mask.
     4. Dilate each mask by 1 px (clipped to opaque area) to seal hairline
-       gaps between adjacent colour regions — prevents the base-plate colour
-       from showing through cracks in the 3D extrusion.
-    5. Run marching-squares contour detection on each dilated mask.
-    6. Skip contours that cover >70% of the image (background ghosts).
-    7. Emit SVG <path> elements with the correct fill color.
+       gaps between adjacent colour regions.
+    5. Gaussian-smooth the mask so marching-squares produces naturally
+       curved contours instead of pixel-aligned staircases.
+    6. Run marching-squares contour detection on the smoothed mask.
+    7. Skip contours that cover >70% of the image (background ghosts).
+    8. Emit SVG <path> elements with the correct fill color.
+
+    simplify_tolerance and smooth_sigma default to None, which triggers
+    adaptive values based on image size so results are consistent across
+    small icons (300px) and large artwork (1600px+).
     """
     from skimage.morphology import dilation, disk as sk_disk
+    from scipy.ndimage import gaussian_filter
 
     img = Image.open(input_path).convert("RGBA")
     img_arr = np.array(img)
     h, w = img_arr.shape[:2]
     image_area = float(h * w)
 
-    # Kill semi-transparent artifacts then quantize with histogram-peak
+    # Adaptive defaults: scale with the longer image dimension so a 400px
+    # icon and a 1600px illustration both get appropriate smoothing/detail.
+    ref_side = max(h, w)
+    if smooth_sigma is None:
+        # ~1.5px at 1000px reference. Clamp to [0.8, 3.0].
+        smooth_sigma = float(np.clip(ref_side / 667.0, 0.8, 3.0))
+    if simplify_tolerance is None:
+        # ~0.8px at 1000px reference. Clamp to [0.3, 2.0].
+        simplify_tolerance = float(np.clip(ref_side / 1250.0, 0.3, 2.0))
+
     cleaned = _clean_alpha(img_arr, alpha_threshold)
     merged = _quantize_colors(cleaned, max_colors)
     colors = _find_unique_colors(merged)
     if not colors:
         raise ValueError("Image has no opaque pixels to trace")
 
-    # Global opaque mask — colour dilation must not bleed into transparent bg
     opaque_mask = (merged[:, :, 3] == 255)
 
-    # Sort colours by pixel count DESCENDING so the thinnest/rarest regions
-    # (e.g. the white outline) are processed LAST and their paths/triangles are
-    # added on top.  This ensures their 1-px dilated edge overwrites any bleed
-    # from the larger neighbouring colour (e.g. blue bleeding into white).
     def _px_count(c):
         r, g, b = c
         return int(np.sum(
@@ -219,8 +249,8 @@ def trace_image_to_svg(
     svg.set("height", str(h))
 
     color_idx = 0
-    min_area = max(100.0, image_area * 0.0002)  # filter small artifacts
-    max_area_ratio = 0.70  # ignore contours covering >70% of image
+    min_area = max(100.0, image_area * 0.0002)
+    max_area_ratio = 0.70
 
     for color in colors:
         r, g, b = color
@@ -231,13 +261,12 @@ def trace_image_to_svg(
             & (merged[:, :, 3] == 255)
         )
 
-        # Dilate by 1 px within the opaque region to seal inter-colour gaps.
-        # Adjacent colours overlap by ≤1 px so no visible colour bleed occurs.
         dilated = dilation(raw_mask.astype(np.uint8), sk_disk(1))
         mask = (dilated.astype(bool) & opaque_mask).astype(np.float64)
 
-        # Pad mask so contours that touch edges close properly
-        padded = np.pad(mask, 1, mode="constant", constant_values=0)
+        smoothed = gaussian_filter(mask, sigma=smooth_sigma)
+
+        padded = np.pad(smoothed, 1, mode="constant", constant_values=0)
         contours = find_contours(padded, contour_level)
 
         if not contours:
@@ -248,7 +277,6 @@ def trace_image_to_svg(
         added = False
 
         for contour in contours:
-            # Undo padding offset
             contour = contour - 1.0
 
             area = _contour_area(contour)

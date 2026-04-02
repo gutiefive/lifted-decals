@@ -484,6 +484,27 @@ def extrude_faces_only(outer_scaled, holes_scaled, z_bottom, z_top):
     return all_triangles
 
 
+def _extrude_top_faces_only(outer_scaled, holes_scaled, z_top):
+    """
+    Generate ONLY top face triangles for a 2D polygon at z_top.
+    No bottom faces — the unified body provides the bottom closure,
+    avoiding coplanar overlap with the base plate top.
+    """
+    outer_clean, holes_clean, verts_2d, tris = _triangulate_cleaned(outer_scaled, holes_scaled)
+    if verts_2d is None:
+        return []
+
+    top_triangles = []
+    for tri in tris:
+        a, b, c = int(tri[0]), int(tri[1]), int(tri[2])
+        top_triangles.append([
+            [verts_2d[a][0], verts_2d[a][1], z_top],
+            [verts_2d[b][0], verts_2d[b][1], z_top],
+            [verts_2d[c][0], verts_2d[c][1], z_top],
+        ])
+    return top_triangles
+
+
 def extrude_watertight_separated(outer_scaled, holes_scaled, z_bottom, z_top):
     """
     Extrude a 2D polygon into a watertight solid, returning top faces
@@ -567,13 +588,14 @@ def _contour_area_np(contour: np.ndarray) -> float:
     return 0.5 * abs(float(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))))
 
 
-def _trace_alpha_contours(png_path, vb_h, scale, dilate_px=0, simplify_tol=2.0, min_area=50.0):
+def _trace_alpha_contours(png_path, vb_h, scale, dilate_px=0, simplify_tol=None, min_area=50.0):
     """
     Trace contour rings from a transparent PNG's alpha channel.
     Optionally dilate the mask before tracing.
     Returns list of cleaned 2D rings in mm coordinates (CCW winding).
     """
     from skimage.morphology import dilation, disk
+    from scipy.ndimage import gaussian_filter
 
     img = Image.open(png_path).convert("RGBA")
     alpha = np.array(img)[:, :, 3]
@@ -582,7 +604,13 @@ def _trace_alpha_contours(png_path, vb_h, scale, dilate_px=0, simplify_tol=2.0, 
     if dilate_px > 0:
         mask = dilation(mask, disk(dilate_px)).astype(np.uint8)
 
-    padded = np.pad(mask.astype(np.float64), 1, mode="constant", constant_values=0)
+    ref_side = max(mask.shape)
+    sigma = float(np.clip(ref_side / 667.0, 0.8, 3.0))
+    # Adaptive simplify_tol: ~1.5px per 1000px reference, clamp [0.5, 4.0]
+    if simplify_tol is None:
+        simplify_tol = float(np.clip(ref_side / 667.0, 0.5, 4.0))
+    smoothed = gaussian_filter(mask.astype(np.float64), sigma=sigma)
+    padded = np.pad(smoothed, 1, mode="constant", constant_values=0)
     contours = find_contours(padded, 0.5)
     if not contours:
         return []
@@ -652,6 +680,106 @@ def _silhouette_logo_walls(png_path, vb_h, scale, z_bottom, z_top):
     return all_triangles
 
 
+def _triangulate_face(ring, z, flip=False):
+    """Triangulate a single ring into face triangles at a given Z."""
+    clean = _clean_ring(list(ring))
+    if len(clean) < 3:
+        return []
+    verts, tris = triangulate_polygon(clean)
+    if len(tris) == 0:
+        return []
+    result = []
+    for tri in tris:
+        a, b, c = int(tri[0]), int(tri[1]), int(tri[2])
+        if flip:
+            result.append([
+                [verts[a][0], verts[a][1], z],
+                [verts[c][0], verts[c][1], z],
+                [verts[b][0], verts[b][1], z],
+            ])
+        else:
+            result.append([
+                [verts[a][0], verts[a][1], z],
+                [verts[b][0], verts[b][1], z],
+                [verts[c][0], verts[c][1], z],
+            ])
+    return result
+
+
+def _triangulate_annular_face(outer_ring, inner_ring, z):
+    """Triangulate an annular ring (outer with inner hole) at a given Z."""
+    clean_outer = _clean_ring(list(outer_ring))
+    clean_inner = _clean_ring(list(reversed(inner_ring)))  # CW for hole
+    if len(clean_outer) < 3 or len(clean_inner) < 3:
+        return []
+    verts, tris = triangulate_polygon(clean_outer, [clean_inner])
+    if len(tris) == 0:
+        return []
+    result = []
+    for tri in tris:
+        a, b, c = int(tri[0]), int(tri[1]), int(tri[2])
+        result.append([
+            [verts[a][0], verts[a][1], z],
+            [verts[b][0], verts[b][1], z],
+            [verts[c][0], verts[c][1], z],
+        ])
+    return result
+
+
+def _build_unified_body(png_path, vb_w, vb_h, scale, base_thickness, logo_top, margin_mm):
+    """
+    Build a single watertight solid combining base plate and logo walls.
+
+    Layers (bottom → top):
+      1. Bottom face at z=0 (dilated silhouette, downward normal)
+      2. Base outer walls: dilated silhouette z=0 → z=base_thickness
+      3. Transition ring at z=base_thickness (dilated outer, undilated hole)
+      4. Logo walls: undilated silhouette z=base_thickness → z=logo_top
+      5. Top is left OPEN — color top faces close it
+
+    This eliminates coplanar faces (the old base-plate-top vs color-bottom
+    overlap) and gives the slicer a single connected shell.
+    """
+    margin_px = max(1, int(round(margin_mm / scale)))
+    outer_rings = _trace_alpha_contours(png_path, vb_h, scale, dilate_px=margin_px)
+    inner_rings = _trace_alpha_contours(
+        png_path, vb_h, scale, dilate_px=0, simplify_tol=1.5
+    )
+    if not outer_rings:
+        return []
+
+    all_tris = []
+
+    # 1. Bottom face at z=0 (dilated silhouette, flipped for downward normal)
+    for ring in outer_rings:
+        all_tris.extend(_triangulate_face(ring, 0.0, flip=True))
+
+    # 2. Base outer walls: dilated silhouette z=0 → z=base_thickness
+    for ring in outer_rings:
+        all_tris.extend(_side_walls_from_ring(ring, 0.0, base_thickness))
+
+    # 3. Transition ring at z=base_thickness
+    if inner_rings:
+        for outer, inner in zip(outer_rings, inner_rings):
+            all_tris.extend(_triangulate_annular_face(outer, inner, base_thickness))
+        for extra_outer in outer_rings[len(inner_rings):]:
+            all_tris.extend(_triangulate_face(extra_outer, base_thickness, flip=False))
+    else:
+        for ring in outer_rings:
+            all_tris.extend(_triangulate_face(ring, base_thickness, flip=False))
+
+    # 4. Logo walls: undilated silhouette z=base_thickness → z=logo_top
+    for ring in inner_rings:
+        all_tris.extend(_side_walls_from_ring(ring, base_thickness, logo_top))
+
+    # 5. Top cap at z=logo_top (undilated silhouette, upward normal)
+    cap_tris = []
+    for ring in inner_rings:
+        cap_tris.extend(_triangulate_face(ring, logo_top, flip=False))
+
+    return all_tris, cap_tris
+
+
 def create_logo_border_ring(png_path, vb_w, vb_h, scale, z_bottom, z_top, margin_mm=2.0):
     """
     Create a gray border ring that surrounds the logo colour regions.
@@ -659,8 +787,8 @@ def create_logo_border_ring(png_path, vb_w, vb_h, scale, z_bottom, z_top, margin
     Shape = dilated silhouette (outer wall) with the undilated silhouette
     punched out as a hole.  This forms a non-overlapping gray perimeter
     around the colour volumes so:
-      • Sides of the model are uniformly gray.
-      • Colour volumes (watertight solids inside the ring) can be sliced
+      - Sides of the model are uniformly gray.
+      - Colour volumes (watertight solids inside the ring) can be sliced
         as independent filament bodies without any overlap.
     """
     margin_px = max(1, int(round(margin_mm / scale)))
@@ -670,14 +798,10 @@ def create_logo_border_ring(png_path, vb_w, vb_h, scale, z_bottom, z_top, margin
         return []
 
     all_triangles = []
-    # Pair outer (dilated) rings with inner (undilated) rings by index.
-    # Each pair creates one annular ring segment; the inner contour becomes
-    # the hole that exposes the colour volumes underneath.
     for outer, inner in zip(outer_rings, inner_rings):
         all_triangles.extend(
             extrude_polygon_with_walls(outer, [inner], z_bottom, z_top)
         )
-    # Any extra outer rings with no inner counterpart become solid pillars
     for outer in outer_rings[len(inner_rings):]:
         all_triangles.extend(extrude_polygon_with_walls(outer, None, z_bottom, z_top))
     return all_triangles

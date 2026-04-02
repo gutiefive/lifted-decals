@@ -58,6 +58,7 @@ def step_remove_bg(job_id: str) -> str:
 
     img = Image.open(src_path).convert("RGBA")
 
+    # Clamp oversized images first (rembg works best under 2048)
     max_side = 2048
     if max(img.size) > max_side:
         ratio = max_side / max(img.size)
@@ -74,6 +75,17 @@ def step_remove_bg(job_id: str) -> str:
         result = remove(img, session=session)
         result.save(str(out_path))
 
+    # After BG removal, upscale small images so the vectorizer has enough
+    # resolution to trace fine logo details (plume strands, outlines, etc).
+    # Target the longer side at 1600px; never downscale here.
+    TARGET = 1600
+    result_img = Image.open(str(out_path))
+    if max(result_img.size) < TARGET:
+        ratio = TARGET / max(result_img.size)
+        new_size = (int(result_img.width * ratio), int(result_img.height * ratio))
+        result_img = result_img.resize(new_size, Image.LANCZOS)
+        result_img.save(str(out_path))
+
     return str(out_path)
 
 
@@ -88,9 +100,9 @@ def step_vectorize(job_id: str) -> str:
     trace_image_to_svg(
         str(png_path),
         svg_path,
-        max_colors=32,
+        max_colors=8,
         alpha_threshold=128,
-        simplify_tolerance=1.0,
+        # simplify_tolerance and smooth_sigma are adaptive by default
     )
 
     return svg_path
