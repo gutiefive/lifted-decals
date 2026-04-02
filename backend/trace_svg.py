@@ -8,7 +8,7 @@ per-color masking → marching-squares contour detection → SVG output.
 
 import numpy as np
 from PIL import Image
-from skimage.measure import find_contours, approximate_polygon
+from skimage.measure import find_contours
 from lxml import etree
 
 
@@ -161,6 +161,55 @@ def _contour_area(contour: np.ndarray) -> float:
     return 0.5 * abs(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1)))
 
 
+def _smooth_contour_spline(contour: np.ndarray, target_spacing: float = 2.5) -> np.ndarray:
+    """
+    Replace a staircase marching-squares contour with a smooth periodic
+    cubic B-spline.
+
+    Steps:
+      1. Fit a periodic (closed) cubic spline through all contour points
+         with a smoothing factor that allows ~1px deviation — enough to
+         cut staircase corners without losing real shape information.
+      2. Resample the spline at `target_spacing` pixel intervals so output
+         density scales naturally with feature size.
+
+    Falls back to the original contour if the spline fit fails.
+    """
+    from scipy.interpolate import splprep, splev
+
+    if len(contour) < 6:
+        return contour
+
+    # Ensure closure
+    if not np.allclose(contour[0], contour[-1], atol=0.5):
+        contour = np.vstack([contour, contour[0:1]])
+
+    rows = contour[:, 0]
+    cols = contour[:, 1]
+
+    # Perimeter of the raw staircase contour
+    perimeter = float(np.sum(np.sqrt(np.diff(rows) ** 2 + np.diff(cols) ** 2)))
+    if perimeter < 6:
+        return contour
+
+    # Smoothing factor s: sum of squared residuals ≤ s.
+    # Setting s = n (one pixel² of slack per point) cuts staircase corners
+    # while staying true to the overall shape.
+    s = float(len(contour))
+
+    try:
+        tck, _ = splprep([rows, cols], s=s, per=True, k=3, quiet=True)
+    except Exception:
+        return contour
+
+    # Resample at target spacing — ensures smooth density without over-sampling
+    n_out = max(6, int(perimeter / target_spacing))
+    u_new = np.linspace(0, 1, n_out, endpoint=False)
+    rows_new, cols_new = splev(u_new, tck)
+
+    return np.column_stack([rows_new, cols_new])
+
+
 def _contour_to_path_d(contour: np.ndarray) -> str:
     if len(contour) < 3:
         return ""
@@ -187,44 +236,29 @@ def trace_image_to_svg(
     max_colors: int = 32,
     alpha_threshold: int = 128,
     contour_level: float = 0.5,
-    simplify_tolerance: float = None,
-    smooth_sigma: float = None,
+    simplify_tolerance: float = None,  # kept for API compat, no longer used
+    smooth_sigma: float = None,        # kept for API compat, no longer used
 ):
     """
     Trace a transparent PNG into an SVG file.
 
+    Pipeline:
     1. Hard-threshold alpha to kill edge artifacts.
-    2. Quantize colors (histogram-peak).
+    2. Quantize colors (histogram-peak, greedy merge, rare-color absorption).
     3. For each unique opaque color, build a binary mask.
-    4. Dilate each mask by 1 px (clipped to opaque area) to seal hairline
-       gaps between adjacent colour regions.
-    5. Gaussian-smooth the mask so marching-squares produces naturally
-       curved contours instead of pixel-aligned staircases.
-    6. Run marching-squares contour detection on the smoothed mask.
+    4. Dilate each mask by 1 px to seal hairline gaps between adjacent regions.
+    5. Run marching-squares contour detection on the clean binary mask.
+    6. Fit a smooth periodic B-spline through each contour (replaces Gaussian
+       pre-blur + approximate_polygon — gives cleaner curves for any image size).
     7. Skip contours that cover >70% of the image (background ghosts).
     8. Emit SVG <path> elements with the correct fill color.
-
-    simplify_tolerance and smooth_sigma default to None, which triggers
-    adaptive values based on image size so results are consistent across
-    small icons (300px) and large artwork (1600px+).
     """
     from skimage.morphology import dilation, disk as sk_disk
-    from scipy.ndimage import gaussian_filter
 
     img = Image.open(input_path).convert("RGBA")
     img_arr = np.array(img)
     h, w = img_arr.shape[:2]
     image_area = float(h * w)
-
-    # Adaptive defaults: scale with the longer image dimension so a 400px
-    # icon and a 1600px illustration both get appropriate smoothing/detail.
-    ref_side = max(h, w)
-    if smooth_sigma is None:
-        # ~1.5px at 1000px reference. Clamp to [0.8, 3.0].
-        smooth_sigma = float(np.clip(ref_side / 667.0, 0.8, 3.0))
-    if simplify_tolerance is None:
-        # ~0.8px at 1000px reference. Clamp to [0.3, 2.0].
-        simplify_tolerance = float(np.clip(ref_side / 1250.0, 0.3, 2.0))
 
     cleaned = _clean_alpha(img_arr, alpha_threshold)
     merged = _quantize_colors(cleaned, max_colors)
@@ -262,11 +296,11 @@ def trace_image_to_svg(
         )
 
         dilated = dilation(raw_mask.astype(np.uint8), sk_disk(1))
-        mask = (dilated.astype(bool) & opaque_mask).astype(np.float64)
+        mask = (dilated.astype(bool) & opaque_mask).astype(np.uint8)
 
-        smoothed = gaussian_filter(mask, sigma=smooth_sigma)
-
-        padded = np.pad(smoothed, 1, mode="constant", constant_values=0)
+        # Trace on the clean binary mask — no Gaussian blur needed since
+        # the spline fit below removes the staircase noise naturally.
+        padded = np.pad(mask.astype(np.float32), 1, mode="constant", constant_values=0)
         contours = find_contours(padded, contour_level)
 
         if not contours:
@@ -277,7 +311,7 @@ def trace_image_to_svg(
         added = False
 
         for contour in contours:
-            contour = contour - 1.0
+            contour = contour - 1.0  # undo padding offset
 
             area = _contour_area(contour)
             if area < min_area:
@@ -285,11 +319,14 @@ def trace_image_to_svg(
             if area / image_area > max_area_ratio:
                 continue
 
-            simplified = approximate_polygon(contour, tolerance=simplify_tolerance)
-            if len(simplified) < 3:
+            # Fit smooth periodic spline — replaces both Gaussian pre-blur
+            # and approximate_polygon. One point per 5px keeps curves smooth
+            # without over-loading the downstream mesh triangulator.
+            smooth = _smooth_contour_spline(contour, target_spacing=5.0)
+            if len(smooth) < 3:
                 continue
 
-            d = _contour_to_path_d(simplified)
+            d = _contour_to_path_d(smooth)
             if not d:
                 continue
 

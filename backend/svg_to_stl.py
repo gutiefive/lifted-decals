@@ -20,6 +20,37 @@ from stl import mesh
 # Ramer-Douglas-Peucker simplification
 # ---------------------------------------------------------------------------
 
+def _smooth_contour_for_stl(contour: np.ndarray, target_spacing: float = 2.5) -> np.ndarray:
+    """
+    Fit a smooth periodic B-spline through a raw marching-squares contour
+    and resample at `target_spacing` pixel intervals.
+    Used for both SVG color-region boundaries and alpha silhouettes.
+    Falls back to the original contour on failure.
+    """
+    from scipy.interpolate import splprep, splev
+
+    if len(contour) < 6:
+        return contour
+
+    if not np.allclose(contour[0], contour[-1], atol=0.5):
+        contour = np.vstack([contour, contour[0:1]])
+
+    rows, cols = contour[:, 0], contour[:, 1]
+    perimeter = float(np.sum(np.sqrt(np.diff(rows) ** 2 + np.diff(cols) ** 2)))
+    if perimeter < 6:
+        return contour
+
+    try:
+        tck, _ = splprep([rows, cols], s=float(len(contour)), per=True, k=3, quiet=True)
+    except Exception:
+        return contour
+
+    n_out = max(6, int(perimeter / target_spacing))
+    u_new = np.linspace(0, 1, n_out, endpoint=False)
+    rows_new, cols_new = splev(u_new, tck)
+    return np.column_stack([rows_new, cols_new])
+
+
 def _perpendicular_dist(pt, line_start, line_end):
     dx = line_end[0] - line_start[0]
     dy = line_end[1] - line_start[1]
@@ -595,7 +626,6 @@ def _trace_alpha_contours(png_path, vb_h, scale, dilate_px=0, simplify_tol=None,
     Returns list of cleaned 2D rings in mm coordinates (CCW winding).
     """
     from skimage.morphology import dilation, disk
-    from scipy.ndimage import gaussian_filter
 
     img = Image.open(png_path).convert("RGBA")
     alpha = np.array(img)[:, :, 3]
@@ -604,13 +634,7 @@ def _trace_alpha_contours(png_path, vb_h, scale, dilate_px=0, simplify_tol=None,
     if dilate_px > 0:
         mask = dilation(mask, disk(dilate_px)).astype(np.uint8)
 
-    ref_side = max(mask.shape)
-    sigma = float(np.clip(ref_side / 667.0, 0.8, 3.0))
-    # Adaptive simplify_tol: ~1.5px per 1000px reference, clamp [0.5, 4.0]
-    if simplify_tol is None:
-        simplify_tol = float(np.clip(ref_side / 667.0, 0.5, 4.0))
-    smoothed = gaussian_filter(mask.astype(np.float64), sigma=sigma)
-    padded = np.pad(smoothed, 1, mode="constant", constant_values=0)
+    padded = np.pad(mask.astype(np.float32), 1, mode="constant", constant_values=0)
     contours = find_contours(padded, 0.5)
     if not contours:
         return []
@@ -624,7 +648,7 @@ def _trace_alpha_contours(png_path, vb_h, scale, dilate_px=0, simplify_tol=None,
         if area < min_area:
             continue
 
-        simplified = approximate_polygon(contour, tolerance=simplify_tol)
+        simplified = _smooth_contour_for_stl(contour)
         if len(simplified) < 3:
             continue
         if np.allclose(simplified[0], simplified[-1], atol=0.1):
@@ -988,7 +1012,7 @@ def _trace_combined_silhouette_base(all_logo_triangles, thickness, margin, keyho
         if area < 20.0:
             continue
 
-        simplified = approximate_polygon(contour, tolerance=1.5)
+        simplified = _smooth_contour_for_stl(contour, target_spacing=2.0)
         if len(simplified) < 3:
             continue
         if np.allclose(simplified[0], simplified[-1], atol=0.1):
