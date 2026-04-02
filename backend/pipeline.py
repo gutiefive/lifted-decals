@@ -133,13 +133,15 @@ def step_generate_stl(job_id: str, config: Dict[str, Any] = None) -> str:
             str(svg_path), png_str, config
         )
 
-        # STL export — combine all triangles into one mesh
+        # STL export — combine all triangles into one mesh.
+        # Use only top_triangles (not the full triangles which include the
+        # gray bottom faces) to avoid coplanar z-fighting with the base plate.
         import numpy as np
         from stl import mesh as stl_mesh_mod
 
         all_triangles = []
         for cm in color_meshes:
-            all_triangles.extend(cm["triangles"])
+            all_triangles.extend(cm.get("top_triangles", cm["triangles"]))
         all_triangles.extend(base_plate["triangles"])
 
         tri_array = np.array(all_triangles)

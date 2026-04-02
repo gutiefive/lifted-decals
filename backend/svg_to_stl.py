@@ -1080,7 +1080,7 @@ def svg_to_stl(
 
     all_triangles = []
     for cm in color_meshes:
-        all_triangles.extend(cm["triangles"])
+        all_triangles.extend(cm.get("top_triangles", cm["triangles"]))
     all_triangles.extend(base_plate["triangles"])
 
     tri_array = np.array(all_triangles)

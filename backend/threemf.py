@@ -126,15 +126,17 @@ def _build_model_xml(color_meshes, base_plate):
     for tri in base_plate["triangles"]:
         _add_tri(tri, gray_code)
 
-    # Colour regions — top faces get the colour, bottom+walls get gray.
+    # Colour regions — only top faces get the colour code.
+    # The bottom faces (gray_triangles at z=base_thickness) are deliberately
+    # omitted: the base plate already has a top face at that exact Z, so
+    # writing both causes coplanar z-fighting that shows as gray patches
+    # flickering through the colour layer in the 3D preview and slicer.
     for part in color_meshes:
         filament_idx = color_to_filament[part["color"]]
         color_code = _PAINT_CODES[filament_idx] if filament_idx < len(_PAINT_CODES) else gray_code
 
         for tri in part.get("top_triangles", []):
             _add_tri(tri, color_code)
-        for tri in part.get("gray_triangles", []):
-            _add_tri(tri, gray_code)
 
     # Write vertices
     for vx, vy, vz in vert_list:
