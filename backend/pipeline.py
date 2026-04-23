@@ -1,12 +1,11 @@
 """
-Lifted Decals — shared processing pipeline.
+Lifted Decals — Helmet Logo processing pipeline.
 
 Steps:
   1. Remove background (rembg / u2net)
   2. Vectorize to SVG (scikit-image contour tracing)
-  3. Select product (Logo Plate or Keychain)
-  4. Configure product options
-  5. Generate STL + 3MF via the product framework
+  3. Configure helmet decal options
+  4. Generate STL + 3MF
 """
 
 import uuid
@@ -18,9 +17,8 @@ from PIL import Image
 from rembg import remove, new_session
 
 from trace_svg import trace_image_to_svg
-from svg_to_stl import svg_to_stl
-from threemf import generate_3mf
-from products import get_product
+from svg_to_stl import svg_to_stl, build_color_meshes
+from threemf import generate_3mf, generate_3mf_from_meshes
 
 UPLOAD_DIR = Path(__file__).parent / "uploads"
 UPLOAD_DIR.mkdir(exist_ok=True)
@@ -77,8 +75,8 @@ def step_remove_bg(job_id: str) -> str:
 
     # After BG removal, upscale small images so the vectorizer has enough
     # resolution to trace fine logo details (plume strands, outlines, etc).
-    # Target the longer side at 1600px; never downscale here.
-    TARGET = 1600
+    # Target the longer side at 2400px; never downscale here.
+    TARGET = 2400
     result_img = Image.open(str(out_path))
     if max(result_img.size) < TARGET:
         ratio = TARGET / max(result_img.size)
@@ -100,22 +98,15 @@ def step_vectorize(job_id: str) -> str:
     trace_image_to_svg(
         str(png_path),
         svg_path,
-        max_colors=8,
+        max_colors=3,
         alpha_threshold=128,
-        # simplify_tolerance and smooth_sigma are adaptive by default
     )
 
     return svg_path
 
 
 def step_generate_stl(job_id: str, config: Dict[str, Any] = None) -> str:
-    """
-    Generate STL + 3MF using the product framework.
-
-    If config is provided, it must include a "product" key (e.g. "keychain")
-    plus any product-specific configuration fields.
-    Falls back to the helmet-logo-generator behaviour if no config is given.
-    """
+    """Generate STL + 3MF for a helmet decal."""
     d = _job_dir(job_id)
     svg_path = d / "logo.svg"
     if not svg_path.exists():
@@ -127,45 +118,36 @@ def step_generate_stl(job_id: str, config: Dict[str, Any] = None) -> str:
     stl_path = str(d / "logo.stl")
     tmf_path = str(d / "logo.3mf")
 
-    if config and config.get("product"):
-        product = get_product(config["product"])
-        color_meshes, base_plate = product.generate(
-            str(svg_path), png_str, config
-        )
+    cfg = config or {}
+    target_size = float(cfg.get("target_size", "55"))
+    base_thickness = float(cfg.get("base_thickness", "1.2"))
+    logo_height = float(cfg.get("logo_height", "1.5"))
 
-        # STL export — combine all triangles into one mesh.
-        # Use only top_triangles (not the full triangles which include the
-        # gray bottom faces) to avoid coplanar z-fighting with the base plate.
-        import numpy as np
-        from stl import mesh as stl_mesh_mod
+    color_meshes, base_plate = build_color_meshes(
+        str(svg_path),
+        target_size_mm=target_size,
+        base_thickness=base_thickness,
+        logo_height=logo_height,
+        margin=1.5,
+        rdp_epsilon=0.08,
+        png_path=png_str,
+    )
 
-        all_triangles = []
-        for cm in color_meshes:
-            all_triangles.extend(cm.get("top_triangles", cm["triangles"]))
-        all_triangles.extend(base_plate["triangles"])
+    from stl import mesh as stl_mesh_mod
 
-        tri_array = np.array(all_triangles)
-        m = stl_mesh_mod.Mesh(np.zeros(len(tri_array), dtype=stl_mesh_mod.Mesh.dtype))
-        for i, tri in enumerate(tri_array):
-            m.vectors[i] = tri
-        m.update_normals()
-        m.save(stl_path)
+    all_triangles = []
+    for cm in color_meshes:
+        all_triangles.extend(cm.get("top_triangles", cm["triangles"]))
+    all_triangles.extend(base_plate["triangles"])
 
-        # 3MF export — uses the same color_meshes / base_plate format
-        from threemf import generate_3mf_from_meshes
-        generate_3mf_from_meshes(color_meshes, base_plate, tmf_path)
-    else:
-        # Fallback: original helmet-logo behaviour
-        params = dict(
-            target_size_mm=80.0,
-            base_thickness=1.5,
-            logo_height=2.5,
-            margin=2.0,
-            rdp_epsilon=0.3,
-            png_path=png_str,
-        )
-        svg_to_stl(str(svg_path), stl_path, **params)
-        generate_3mf(str(svg_path), tmf_path, **params)
+    tri_array = np.array(all_triangles)
+    m = stl_mesh_mod.Mesh(np.zeros(len(tri_array), dtype=stl_mesh_mod.Mesh.dtype))
+    for i, tri in enumerate(tri_array):
+        m.vectors[i] = tri
+    m.update_normals()
+    m.save(stl_path)
+
+    generate_3mf_from_meshes(color_meshes, base_plate, tmf_path)
 
     return stl_path
 

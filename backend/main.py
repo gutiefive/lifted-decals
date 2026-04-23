@@ -1,5 +1,5 @@
 """
-FastAPI backend for Lifted Decals – multi-product 3D print pipeline.
+FastAPI backend for Lifted Decals – Helmet Logo 3D print pipeline.
 """
 
 from fastapi import FastAPI, UploadFile, File, HTTPException, Request
@@ -7,7 +7,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
 from pipeline import new_job, step_remove_bg, step_vectorize, step_generate_stl, get_file_path
-from products import get_all_configs
 
 app = FastAPI(title="Lifted Decals", version="1.0.0")
 
@@ -22,12 +21,6 @@ app.add_middleware(
 @app.get("/api/health")
 async def health():
     return {"status": "ok"}
-
-
-@app.get("/api/product-config")
-async def product_config():
-    """Return configuration schemas for all registered product types."""
-    return get_all_configs()
 
 
 @app.post("/api/upload")
@@ -66,23 +59,17 @@ async def vectorize(job_id: str):
 @app.post("/api/generate-stl/{job_id}")
 async def generate_stl(job_id: str, request: Request):
     """
-    Generate STL + 3MF. Accepts an optional JSON body with product config:
-    {
-        "product": "keychain",
-        "style": "raised",
-        "shape": "rectangle",
-        "size": "medium",
-        "logo_position": "center",
-        "keyhole": "round_hole"
-    }
+    Generate STL + 3MF for a helmet decal.
+    Accepts JSON body: { "target_size", "base_thickness", "logo_height" }
     """
     try:
-        config = None
+        config = {}
         body = await request.body()
         if body:
             import json
             config = json.loads(body)
 
+        config["product"] = "helmet_decal"
         step_generate_stl(job_id, config=config)
         return {"status": "ok", "file": "logo.stl", "file_3mf": "logo.3mf"}
     except FileNotFoundError as e:

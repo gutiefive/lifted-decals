@@ -84,7 +84,7 @@ def _quantize_colors(img_rgba: np.ndarray, max_colors: int = 12) -> np.ndarray:
             snapped.append(c.astype(float))
 
     # ── Step 4: greedy merge of near-duplicate centroids ────────────────
-    MERGE_DIST = 100.0
+    MERGE_DIST = 60.0
     merged = []
     for c in snapped:
         close = False
@@ -192,10 +192,10 @@ def _smooth_contour_spline(contour: np.ndarray, target_spacing: float = 2.5) -> 
     if perimeter < 6:
         return contour
 
-    # Smoothing factor s: sum of squared residuals ≤ s.
-    # Setting s = n (one pixel² of slack per point) cuts staircase corners
-    # while staying true to the overall shape.
-    s = float(len(contour))
+    # Smoothing factor: lower = tighter fit to the actual contour.
+    # 0.3 * n gives just enough slack to remove staircase noise while
+    # preserving sharp corners and fine detail.
+    s = float(len(contour)) * 0.3
 
     try:
         tck, _ = splprep([rows, cols], s=s, per=True, k=3, quiet=True)
@@ -233,11 +233,9 @@ def _rgb_hex(color: tuple) -> str:
 def trace_image_to_svg(
     input_path: str,
     output_path: str,
-    max_colors: int = 32,
+    max_colors: int = 3,
     alpha_threshold: int = 128,
     contour_level: float = 0.5,
-    simplify_tolerance: float = None,  # kept for API compat, no longer used
-    smooth_sigma: float = None,        # kept for API compat, no longer used
 ):
     """
     Trace a transparent PNG into an SVG file.
@@ -283,7 +281,7 @@ def trace_image_to_svg(
     svg.set("height", str(h))
 
     color_idx = 0
-    min_area = max(100.0, image_area * 0.0002)
+    min_area = max(50.0, image_area * 0.0001)
     max_area_ratio = 0.70
 
     for color in colors:
@@ -319,10 +317,7 @@ def trace_image_to_svg(
             if area / image_area > max_area_ratio:
                 continue
 
-            # Fit smooth periodic spline — replaces both Gaussian pre-blur
-            # and approximate_polygon. One point per 5px keeps curves smooth
-            # without over-loading the downstream mesh triangulator.
-            smooth = _smooth_contour_spline(contour, target_spacing=5.0)
+            smooth = _smooth_contour_spline(contour, target_spacing=2.0)
             if len(smooth) < 3:
                 continue
 

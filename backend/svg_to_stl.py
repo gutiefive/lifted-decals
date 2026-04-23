@@ -20,7 +20,7 @@ from stl import mesh
 # Ramer-Douglas-Peucker simplification
 # ---------------------------------------------------------------------------
 
-def _smooth_contour_for_stl(contour: np.ndarray, target_spacing: float = 2.5) -> np.ndarray:
+def _smooth_contour_for_stl(contour: np.ndarray, target_spacing: float = 1.5) -> np.ndarray:
     """
     Fit a smooth periodic B-spline through a raw marching-squares contour
     and resample at `target_spacing` pixel intervals.
@@ -41,7 +41,7 @@ def _smooth_contour_for_stl(contour: np.ndarray, target_spacing: float = 2.5) ->
         return contour
 
     try:
-        tck, _ = splprep([rows, cols], s=float(len(contour)), per=True, k=3, quiet=True)
+        tck, _ = splprep([rows, cols], s=float(len(contour)) * 0.3, per=True, k=3, quiet=True)
     except Exception:
         return contour
 

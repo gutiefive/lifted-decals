@@ -1,13 +1,12 @@
 import { motion } from "framer-motion";
-import { Check, Loader2, ImageMinus, Spline, Box, Upload, Settings, PackageCheck } from "lucide-react";
+import { Check, Loader2, ImageMinus, Spline, Box, Upload } from "lucide-react";
 
 const STEPS = [
-  { id: "upload",         label: "Upload",       icon: Upload },
-  { id: "remove_bg",      label: "Removing BG",  icon: ImageMinus },
-  { id: "vectorize",      label: "Tracing SVG",  icon: Spline },
-  { id: "select_product", label: "Product",      icon: PackageCheck },
-  { id: "configure",      label: "Configure",    icon: Settings },
-  { id: "generate",       label: "Generating",   icon: Box },
+  { id: "upload",    label: "Upload",      icon: Upload },
+  { id: "remove_bg", label: "Removing BG", icon: ImageMinus },
+  { id: "vectorize", label: "Tracing SVG", icon: Spline },
+  { id: "configure", label: "Configure",   icon: Box },
+  { id: "generate",  label: "Generating",  icon: Box },
 ];
 
 const STATUS = {

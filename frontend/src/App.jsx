@@ -1,11 +1,10 @@
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Layers, Github, RotateCcw } from "lucide-react";
 import DropZone from "./components/DropZone";
 import ProgressStepper from "./components/ProgressStepper";
 import DownloadSection from "./components/DownloadButton";
-import ProductSelector from "./components/ProductSelector";
-import ProductConfig from "./components/ProductConfig";
+import HelmetConfig from "./components/HelmetConfig";
 
 export default function App() {
   const [step, setStep] = useState(null);
@@ -13,26 +12,7 @@ export default function App() {
   const [error, setError] = useState(null);
   const [done, setDone] = useState(false);
   const [previewSrc, setPreviewSrc] = useState(null);
-
-  const [allProducts, setAllProducts] = useState(null);
-  const [selectedProduct, setSelectedProduct] = useState(null);
-  const [productSchema, setProductSchema] = useState(null);
-  const [selectingProduct, setSelectingProduct] = useState(false);
   const [configuring, setConfiguring] = useState(false);
-
-  useEffect(() => {
-    fetch("/api/product-config")
-      .then((r) => {
-        if (!r.ok) throw new Error("Failed to load products");
-        return r.json();
-      })
-      .then((data) => {
-        if (data && !data.detail && typeof data === "object") {
-          setAllProducts(data);
-        }
-      })
-      .catch((err) => console.error("product-config:", err));
-  }, []);
 
   const reset = () => {
     setStep(null);
@@ -40,10 +20,6 @@ export default function App() {
     setError(null);
     setDone(false);
     setPreviewSrc(null);
-    setAllProducts((prev) => prev);
-    setSelectedProduct(null);
-    setProductSchema(null);
-    setSelectingProduct(false);
     setConfiguring(false);
   };
 
@@ -60,10 +36,7 @@ export default function App() {
     setError(null);
     setDone(false);
     setPreviewSrc(null);
-    setSelectingProduct(false);
     setConfiguring(false);
-    setSelectedProduct(null);
-    setProductSchema(null);
 
     try {
       setStep("upload");
@@ -83,23 +56,13 @@ export default function App() {
       const vecRes = await fetch(`/api/vectorize/${job_id}`, { method: "POST" });
       if (!vecRes.ok) throw new Error(await safeError(vecRes, "Vectorization failed"));
 
-      setStep("select_product");
-      setSelectingProduct(true);
+      setStep("configure");
+      setConfiguring(true);
     } catch (err) {
       console.error(err);
       setError(err.message);
     }
   }, []);
-
-  const handleProductSelect = useCallback((productKey) => {
-    setSelectedProduct(productKey);
-    setSelectingProduct(false);
-    if (allProducts && allProducts[productKey]) {
-      setProductSchema(allProducts[productKey].config);
-    }
-    setStep("configure");
-    setConfiguring(true);
-  }, [allProducts]);
 
   const handleGenerate = useCallback(
     async (config) => {
@@ -111,7 +74,7 @@ export default function App() {
         const stlRes = await fetch(`/api/generate-stl/${jobId}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ...config, product: selectedProduct }),
+          body: JSON.stringify(config),
         });
         if (!stlRes.ok) throw new Error(await safeError(stlRes, "Generation failed"));
         setDone(true);
@@ -120,10 +83,10 @@ export default function App() {
         setError(err.message);
       }
     },
-    [jobId, selectedProduct]
+    [jobId]
   );
 
-  const processing = step !== null && !done && !error && !selectingProduct && !configuring;
+  const processing = step !== null && !done && !error && !configuring;
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -138,7 +101,7 @@ export default function App() {
                 Lifted<span className="text-bambu">Decals</span>
               </h1>
               <p className="text-[10px] text-white/30 font-mono uppercase tracking-wider -mt-0.5">
-                Upload &rarr; Pick &rarr; Print
+                Logo &rarr; Decal &rarr; Print
               </p>
             </div>
           </div>
@@ -161,17 +124,18 @@ export default function App() {
             className="text-center"
           >
             <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight">
-              Upload a logo. Pick a product.
+              Upload a logo.
               <br />
-              <span className="text-bambu text-glow">Print in 3D.</span>
+              <span className="text-bambu text-glow">Get a helmet decal.</span>
             </h2>
             <p className="text-white/35 mt-3 text-sm max-w-md mx-auto leading-relaxed">
-              Drop a PNG or JPG. Choose from helmet decals, bat knobs, keychains, and more.
-              Get a 3D-printable STL and multi-color 3MF for Bambu Lab.
+              Drop a PNG or JPG of your team logo. We'll remove the background,
+              trace it to vectors, and generate a 3D-printable helmet decal
+              with multi-color 3MF for Bambu Lab.
             </p>
           </motion.div>
 
-          <DropZone onFile={runPipeline} disabled={processing || selectingProduct || configuring} />
+          <DropZone onFile={runPipeline} disabled={processing || configuring} />
 
           <AnimatePresence>
             {step && (
@@ -226,29 +190,15 @@ export default function App() {
             )}
           </AnimatePresence>
 
-          <AnimatePresence>
-            {selectingProduct && allProducts && (
-              <ProductSelector
-                products={allProducts}
-                onSelect={handleProductSelect}
-              />
-            )}
-          </AnimatePresence>
-
           <AnimatePresence mode="wait">
-            {configuring && productSchema && (
+            {configuring && (
               <motion.div
-                key={`config-${selectedProduct}`}
+                key="helmet-config"
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -10 }}
               >
-                <ProductConfig
-                  key={selectedProduct}
-                  productKey={selectedProduct}
-                  config={productSchema}
-                  onGenerate={handleGenerate}
-                />
+                <HelmetConfig onGenerate={handleGenerate} />
               </motion.div>
             )}
           </AnimatePresence>
