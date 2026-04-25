@@ -84,7 +84,7 @@ def _quantize_colors(img_rgba: np.ndarray, max_colors: int = 12) -> np.ndarray:
             snapped.append(c.astype(float))
 
     # ── Step 4: greedy merge of near-duplicate centroids ────────────────
-    MERGE_DIST = 60.0
+    MERGE_DIST = 80.0
     merged = []
     for c in snapped:
         close = False
@@ -113,7 +113,7 @@ def _quantize_colors(img_rgba: np.ndarray, max_colors: int = 12) -> np.ndarray:
         keep = []
         for pi in range(len(palette)):
             count = int(np.sum(nearest_pre == pi))
-            if count / total_opaque >= 0.02:
+            if count / total_opaque >= 0.05:
                 keep.append(pi)
         if len(keep) >= 2:
             palette = palette[keep]
@@ -192,10 +192,10 @@ def _smooth_contour_spline(contour: np.ndarray, target_spacing: float = 2.5) -> 
     if perimeter < 6:
         return contour
 
-    # Smoothing factor: lower = tighter fit to the actual contour.
-    # 0.3 * n gives just enough slack to remove staircase noise while
-    # preserving sharp corners and fine detail.
-    s = float(len(contour)) * 0.3
+    # Smoothing factor: higher = smoother curves that average out pixel
+    # noise from upscaled images. 1.5 * n gives enough slack to produce
+    # genuinely smooth curves while preserving the overall shape.
+    s = float(len(contour)) * 1.5
 
     try:
         tck, _ = splprep([rows, cols], s=s, per=True, k=3, quiet=True)
@@ -251,12 +251,19 @@ def trace_image_to_svg(
     7. Skip contours that cover >70% of the image (background ghosts).
     8. Emit SVG <path> elements with the correct fill color.
     """
-    from skimage.morphology import dilation, disk as sk_disk
+    from skimage.morphology import dilation, closing, disk as sk_disk
+    from scipy.ndimage import gaussian_filter
 
     img = Image.open(input_path).convert("RGBA")
     img_arr = np.array(img)
     h, w = img_arr.shape[:2]
     image_area = float(h * w)
+
+    # Adaptive blur: scale sigma with image size. Larger images (which
+    # are typically upscaled from small sources) need stronger blur to
+    # smooth out the upscaled pixel grid. The formula targets ~0.3% of
+    # the image's longer dimension, clamped to a reasonable range.
+    blur_sigma = max(2.0, min(8.0, max(h, w) * 0.003))
 
     cleaned = _clean_alpha(img_arr, alpha_threshold)
     merged = _quantize_colors(cleaned, max_colors)
@@ -281,7 +288,9 @@ def trace_image_to_svg(
     svg.set("height", str(h))
 
     color_idx = 0
-    min_area = max(50.0, image_area * 0.0001)
+    # Higher threshold eliminates tiny contour fragments that create
+    # visible seams between adjacent color regions in the 3D mesh.
+    min_area = max(200.0, image_area * 0.001)
     max_area_ratio = 0.70
 
     for color in colors:
@@ -296,9 +305,17 @@ def trace_image_to_svg(
         dilated = dilation(raw_mask.astype(np.uint8), sk_disk(1))
         mask = (dilated.astype(bool) & opaque_mask).astype(np.uint8)
 
-        # Trace on the clean binary mask — no Gaussian blur needed since
-        # the spline fit below removes the staircase noise naturally.
-        padded = np.pad(mask.astype(np.float32), 1, mode="constant", constant_values=0)
+        # Morphological closing fills small holes and smooths jagged pixel
+        # edges before blurring. Disk radius scales with blur sigma.
+        close_radius = max(1, int(blur_sigma * 0.4))
+        mask = closing(mask, sk_disk(close_radius))
+
+        # Gaussian blur before tracing produces sub-pixel smooth contours.
+        # The 0.5 contour level on the blurred mask interpolates between
+        # pixels naturally, eliminating the staircase artifacts that
+        # marching squares produces on hard binary masks.
+        blurred = gaussian_filter(mask.astype(float), sigma=blur_sigma)
+        padded = np.pad(blurred, 1, mode="constant", constant_values=0)
         contours = find_contours(padded, contour_level)
 
         if not contours:

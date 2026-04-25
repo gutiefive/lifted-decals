@@ -6,7 +6,14 @@ from fastapi import FastAPI, UploadFile, File, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
-from pipeline import new_job, step_remove_bg, step_vectorize, step_generate_stl, get_file_path
+from pipeline import (
+    new_job,
+    step_remove_bg,
+    step_vectorize,
+    step_generate_stl,
+    get_file_path,
+    get_logo_colors,
+)
 
 app = FastAPI(title="Lifted Decals", version="1.0.0")
 
@@ -54,6 +61,16 @@ async def vectorize(job_id: str):
         raise HTTPException(404, str(e))
     except Exception as e:
         raise HTTPException(500, f"Vectorization failed: {e}")
+
+
+@app.get("/api/logo-colors/{job_id}")
+async def logo_colors(job_id: str):
+    try:
+        return {"colors": get_logo_colors(job_id)}
+    except FileNotFoundError as e:
+        raise HTTPException(404, str(e))
+    except Exception as e:
+        raise HTTPException(500, f"Color extraction failed: {e}")
 
 
 @app.post("/api/generate-stl/{job_id}")

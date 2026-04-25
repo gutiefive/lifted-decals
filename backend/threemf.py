@@ -87,7 +87,9 @@ def _build_model_xml(color_meshes, base_plate):
     all_parts = [base_plate] + color_meshes
     color_to_filament = {}
     for i, part in enumerate(all_parts):
-        color_to_filament[part["color"]] = i  # 0-based index into _PAINT_CODES
+        # Reuse the first filament slot when multiple parts share a color
+        # (for example, logo + matching number).
+        color_to_filament.setdefault(part["color"], i)  # 0-based index into _PAINT_CODES
 
     gray_code = _PAINT_CODES[0]  # filament 1 = gray base
 
@@ -194,9 +196,20 @@ def _build_model_settings(obj_id):
 
 
 def _build_project_settings(all_parts):
-    """Filament colour list so Bambu Studio knows which colours to show."""
+    """Filament colours plus print-quality defaults for Bambu Studio."""
     settings = {
         "filament_colour": [_hex_color(part["color"]) for part in all_parts],
+        # These are intentionally conservative top-surface defaults for
+        # helmet decals. Bambu Studio may ignore unknown keys in older/newer
+        # versions, but recognized keys should open with smoother top skins.
+        "enable_ironing": "1",
+        "ironing_type": "top",
+        "ironing_flow": "10%",
+        "ironing_spacing": "0.15",
+        "ironing_speed": "30",
+        "top_surface_pattern": "monotonicline",
+        "top_shell_layers": "6",
+        "top_shell_thickness": "1",
     }
     return json.dumps(settings, indent=2)
 

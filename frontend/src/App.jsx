@@ -13,6 +13,7 @@ export default function App() {
   const [done, setDone] = useState(false);
   const [previewSrc, setPreviewSrc] = useState(null);
   const [configuring, setConfiguring] = useState(false);
+  const [logoColors, setLogoColors] = useState([]);
 
   const reset = () => {
     setStep(null);
@@ -21,6 +22,7 @@ export default function App() {
     setDone(false);
     setPreviewSrc(null);
     setConfiguring(false);
+    setLogoColors([]);
   };
 
   const safeError = async (res, fallback) => {
@@ -37,6 +39,7 @@ export default function App() {
     setDone(false);
     setPreviewSrc(null);
     setConfiguring(false);
+    setLogoColors([]);
 
     try {
       setStep("upload");
@@ -55,6 +58,12 @@ export default function App() {
       setStep("vectorize");
       const vecRes = await fetch(`/api/vectorize/${job_id}`, { method: "POST" });
       if (!vecRes.ok) throw new Error(await safeError(vecRes, "Vectorization failed"));
+
+      const colorsRes = await fetch(`/api/logo-colors/${job_id}`);
+      if (colorsRes.ok) {
+        const data = await colorsRes.json();
+        setLogoColors(data.colors || []);
+      }
 
       setStep("configure");
       setConfiguring(true);
@@ -198,7 +207,7 @@ export default function App() {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -10 }}
               >
-                <HelmetConfig onGenerate={handleGenerate} />
+                <HelmetConfig logoColors={logoColors} onGenerate={handleGenerate} />
               </motion.div>
             )}
           </AnimatePresence>

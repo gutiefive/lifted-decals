@@ -41,7 +41,7 @@ def _smooth_contour_for_stl(contour: np.ndarray, target_spacing: float = 1.5) ->
         return contour
 
     try:
-        tck, _ = splprep([rows, cols], s=float(len(contour)) * 0.3, per=True, k=3, quiet=True)
+        tck, _ = splprep([rows, cols], s=float(len(contour)) * 1.5, per=True, k=3, quiet=True)
     except Exception:
         return contour
 
@@ -625,16 +625,22 @@ def _trace_alpha_contours(png_path, vb_h, scale, dilate_px=0, simplify_tol=None,
     Optionally dilate the mask before tracing.
     Returns list of cleaned 2D rings in mm coordinates (CCW winding).
     """
-    from skimage.morphology import dilation, disk
+    from skimage.morphology import dilation, closing, disk
+    from scipy.ndimage import gaussian_filter
 
     img = Image.open(png_path).convert("RGBA")
     alpha = np.array(img)[:, :, 3]
     mask = (alpha > 128).astype(np.uint8)
 
     if dilate_px > 0:
-        mask = dilation(mask, disk(dilate_px)).astype(np.uint8)
+        mask = dilation(mask, disk(dilate_px))
 
-    padded = np.pad(mask.astype(np.float32), 1, mode="constant", constant_values=0)
+    blur_sigma = max(2.0, min(8.0, max(alpha.shape) * 0.003))
+    close_radius = max(1, int(blur_sigma * 0.4))
+    mask = closing(mask, disk(close_radius))
+
+    blurred = gaussian_filter(mask.astype(np.float64), sigma=blur_sigma)
+    padded = np.pad(blurred, 1, mode="constant", constant_values=0)
     contours = find_contours(padded, 0.5)
     if not contours:
         return []
