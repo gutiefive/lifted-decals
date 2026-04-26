@@ -79,6 +79,8 @@ def build_number_mesh(
     target_height_mm: float,
     base_thickness: float,
     logo_height: float,
+    margin: float = 1.5,
+    rdp_epsilon: float = 0.08,
 ) -> Tuple[List[dict], dict]:
     """
     Render a number, trace it, and build a 3D mesh.
@@ -103,8 +105,8 @@ def build_number_mesh(
         target_size_mm=target_height_mm,
         base_thickness=base_thickness,
         logo_height=logo_height,
-        margin=1.5,
-        rdp_epsilon=0.08,
+        margin=margin,
+        rdp_epsilon=rdp_epsilon,
         png_path=num_png,
     )
 

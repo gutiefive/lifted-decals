@@ -195,21 +195,31 @@ def _build_model_settings(obj_id):
     return tostring(config, encoding="unicode", xml_declaration=True)
 
 
-def _build_project_settings(all_parts):
+def _build_project_settings(all_parts, quality_profile=None):
     """Filament colours plus print-quality defaults for Bambu Studio."""
+    profile = quality_profile or {}
+    ironing_enabled = "1" if profile.get("ironing", True) else "0"
+    top_layer_count = int(profile.get("top_layers", 6))
+    top_layers = str(top_layer_count)
+    top_thickness = "0.4" if top_layer_count <= 2 else ("0.8" if top_layer_count <= 4 else "1")
     settings = {
         "filament_colour": [_hex_color(part["color"]) for part in all_parts],
         # These are intentionally conservative top-surface defaults for
         # helmet decals. Bambu Studio may ignore unknown keys in older/newer
         # versions, but recognized keys should open with smoother top skins.
-        "enable_ironing": "1",
+        "enable_ironing": ironing_enabled,
         "ironing_type": "top",
         "ironing_flow": "10%",
         "ironing_spacing": "0.15",
         "ironing_speed": "30",
         "top_surface_pattern": "monotonicline",
-        "top_shell_layers": "6",
-        "top_shell_thickness": "1",
+        "top_shell_layers": top_layers,
+        "top_shell_thickness": top_thickness,
+        "bottom_shell_layers": "3",
+        "bottom_shell_thickness": "0.6",
+        "wall_loops": "2",
+        "sparse_infill_density": "0%",
+        "sparse_infill_pattern": "grid",
     }
     return json.dumps(settings, indent=2)
 
@@ -236,6 +246,7 @@ def generate_3mf(
     margin: float = 2.0,
     rdp_epsilon: float = 0.3,
     png_path: str = None,
+    quality_profile=None,
 ):
     """
     Generate a Bambu-Studio-native multi-color 3MF from an SVG.
@@ -252,7 +263,7 @@ def generate_3mf(
 
     model_xml, all_parts, obj_id = _build_model_xml(color_meshes, base_plate)
     settings_xml = _build_model_settings(obj_id)
-    project_json = _build_project_settings(all_parts)
+    project_json = _build_project_settings(all_parts, quality_profile)
     slice_info = _build_slice_info(all_parts)
 
     buf = io.BytesIO()
@@ -274,6 +285,7 @@ def generate_3mf_from_meshes(
     color_meshes,
     base_plate,
     output_path: str,
+    quality_profile=None,
 ):
     """
     Generate a 3MF directly from pre-built color_meshes and base_plate dicts.
@@ -283,7 +295,7 @@ def generate_3mf_from_meshes(
     """
     model_xml, all_parts, obj_id = _build_model_xml(color_meshes, base_plate)
     settings_xml = _build_model_settings(obj_id)
-    project_json = _build_project_settings(all_parts)
+    project_json = _build_project_settings(all_parts, quality_profile)
     slice_info = _build_slice_info(all_parts)
 
     buf = io.BytesIO()

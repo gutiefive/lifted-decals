@@ -62,18 +62,6 @@ const SIZES = [
   { value: "100", label: "Large (100 mm)" },
 ];
 
-const THICKNESSES = [
-  { value: "0.8", label: "0.8 mm (thin)" },
-  { value: "1.2", label: "1.2 mm (standard)" },
-  { value: "1.5", label: "1.5 mm (thick)" },
-];
-
-const HEIGHTS = [
-  { value: "1.2", label: "1.2 mm (low)" },
-  { value: "1.6", label: "1.6 mm (raised)" },
-  { value: "2.0", label: "2.0 mm (bold)" },
-];
-
 const FONTS = [
   { value: "block", label: "Block" },
   { value: "modern", label: "Modern" },
@@ -88,8 +76,6 @@ const NUMBER_SIZES = [
 
 export default function HelmetConfig({ logoColors = [], onGenerate }) {
   const [targetSize, setTargetSize] = useState("85");
-  const [baseThickness, setBaseThickness] = useState("1.2");
-  const [logoHeight, setLogoHeight] = useState("1.6");
   const [includeNumber, setIncludeNumber] = useState(false);
   const [number, setNumber] = useState("");
   const [numberFont, setNumberFont] = useState("block");
@@ -101,8 +87,6 @@ export default function HelmetConfig({ logoColors = [], onGenerate }) {
   const handleGenerate = () => {
     const config = {
       target_size: targetSize,
-      base_thickness: baseThickness,
-      logo_height: logoHeight,
     };
     if (includeNumber && number.trim()) {
       config.number = number.trim();
@@ -136,29 +120,11 @@ export default function HelmetConfig({ logoColors = [], onGenerate }) {
         ))}
       </Section>
 
-      <Section label="Base Thickness">
-        {THICKNESSES.map((opt) => (
-          <OptionCard
-            key={opt.value}
-            selected={baseThickness === opt.value}
-            onClick={() => setBaseThickness(opt.value)}
-          >
-            {opt.label}
-          </OptionCard>
-        ))}
-      </Section>
+      <p className="text-[11px] text-white/20 leading-relaxed">
+        Print settings are tuned automatically: one short logo-color body with
+        accent colors limited to the top layers to reduce filament swaps.
+      </p>
 
-      <Section label="Logo Height">
-        {HEIGHTS.map((opt) => (
-          <OptionCard
-            key={opt.value}
-            selected={logoHeight === opt.value}
-            onClick={() => setLogoHeight(opt.value)}
-          >
-            {opt.label}
-          </OptionCard>
-        ))}
-      </Section>
 
       {/* ── Number Section ── */}
       <div className="border-t border-white/10 pt-4 space-y-4">
